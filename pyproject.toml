@@ -1,0 +1,25 @@
+[build-system]
+requires = ["setuptools>=64"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "momentsBGS"
+description = "Two-locus moment equations with selection at one locus"
+readme = "README.md"
+license = "MIT"
+authors = [{ name = "Aaron Ragsdale" }]
+requires-python = ">=3.10"
+dependencies = ["numpy", "scipy", "demes"]
+dynamic = ["version"]
+
+[project.optional-dependencies]
+test = ["pytest", "sympy", "moments-popgen"]
+
+[tool.setuptools]
+packages = ["momentsBGS"]
+
+[tool.setuptools.dynamic]
+version = { attr = "momentsBGS.__version__" }
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
