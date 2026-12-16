@@ -30,9 +30,9 @@ enters through powers of `P = 1 - 2p`, and the state vector for factor order
 |---|---|---|
 | `DD_k` | E[D² Pᵏ] | 0..O |
 | `Dr_k` | E[D (1-2q) Pᵏ] | 0..O+2 |
+| `pi2_k` | E[p(1-p) q(1-q) Pᵏ] | 0..O |
 | `Hl_k` | E[2p(1-p) Pᵏ] | 0..O |
 | `Hr` | E[2q(1-q)] | – |
-| `pi2_k` | E[p(1-p) q(1-q) Pᵏ] | 0..O |
 
 The conventions follow moments.LD:
 - `Hl` and `Hr` are heterozygosities, 2p(1-p), equal to θ at neutral
@@ -112,9 +112,9 @@ y = mb.from_demes("model.yaml", order=30, s=-1e-3, r=1e-8, u=1.25e-8)
 * **Constant size** (`nu` a number): solved exactly. Within the epoch
   dy/dt = A y + b has constant coefficients, so
   y(T) = y* + e^{AT}(y₀ − y*), where y* is the epoch's equilibrium. There is
-  no time step, and the cost does not depend on T. The dense matrix
-  exponential suits the small systems that extrapolation allows. For large
-  truncated systems use `method="cn"` with a fixed `dt`.
+  no time step. The matrix exponential is computed densely or with
+  `expm_multiply`, whichever is expected to be faster for the system's size,
+  sparsity and the epoch length.
 * **Changing size** (`nu` a function of the time elapsed): Crank–Nicolson
   with adaptive steps, following moments.
   * Drift in each step uses the harmonic-mean size over the step.
@@ -171,11 +171,11 @@ the right locus:
 |---|---|---|
 | `DD_i_j[a,b]` | E[D_i D_j P^m] | a+b ≤ O |
 | `Dr_i_k[a,b]` | E[D_i (1-2q_k) P^m] | a+b ≤ O+2 |
+| `pi2_i_j_k_l[...]`, `pi2d_k_l` | the Hl moment (or `dl`) times the right-locus H_kl, divided by 4 | as Hl |
 | `Hl_0_1[a,b]` | E[(p_0(1-p_1) + p_1(1-p_0)) P^m] | a+b ≤ O |
 | `Hl_0_0[a]`, `Hl_1_1[b]` | E[2p_0(1-p_0) P_0^a], E[2p_1(1-p_1) P_1^b] | a, b ≤ O |
 | `dl` | E[p_1 - p_0] | — |
 | `Hr_k_l` | E[q_k(1-q_l) + q_l(1-q_k)] | — |
-| `pi2_i_j_k_l[...]`, `pi2d_k_l` | the Hl moment (or `dl`) times the right-locus H_kl, divided by 4 | as Hl |
 
 At factor degree zero these are moments.LD's statistics (two-population
 `Dz_i_j_k` is `Dr_i_k` with factor P_j). The one addition is `dl`. The moments
@@ -202,7 +202,7 @@ of kept moments along the boundary a + b = O, and averages the two
 placements when the target lies between them, so the populations are
 treated symmetrically. `Hl_0_0` and `Hl_1_1` use the 1-D stencil of the
 single-population model. At order 20 the system has 2,896 moments, its operators
-are built in about 1 s, and an exact epoch takes about 1 s
+are built in about 1 s, and an exact epoch of length 0.2 takes about 0.1 s
 (`expm_multiply`).
 
 Checks (`tests/test_multipop.py`, `tests/test_diffusion.py`):

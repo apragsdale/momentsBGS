@@ -33,17 +33,21 @@ def from_demes(
 
     :param graph: A demes.Graph or the path to a demes YAML file.
     :param order: Factor order (number of (1-2p) factors kept).
-    :param s: Selection coefficient at the left locus, per generation.
-    :param r: Recombination rate between the loci, per generation.
-    :param u: Mutation rate at the right (neutral) locus, per generation.
-    :param u_left: Mutation rate at the left locus (default u).
+    :param s: Selection coefficient at the left locus, unscaled.
+        A negative value indicates negative selection, and a positive
+        value indicates beneficial mutation.
+    :param r: Recombination rate between the loci, unscaled.
+    :param u: Mutation rate at the right (neutral) locus, unscaled.
+    :param u_left: Mutation rate at the left locus, unscaled. Defaults
+        to ``u``.
     :param Ne: Reference size (default: the size of the oldest epoch).
     :param closure: Moment closure. None (default) chooses from the sign of
         s: "extrapolate" for s <= 0, "even-odd" for s > 0. Or one of
         "extrapolate", "even-odd", "truncate" (see basis.py).
-    :param degree: Degree of the extrapolating polynomial.
-    :param rtol: Tolerance of adaptive steps in epochs whose size changes
-        continuously. Constant-size epochs are solved exactly.
+    :param degree: Degree of the extrapolating polynomial. Defaults to 4.
+    :param rtol: Relative tolerance of adaptive steps in epochs whose size
+        changes continuously. Defaults to 1e-5. Constant-size epochs are
+        solved exactly.
     """
     if not isinstance(graph, demes.Graph):
         graph = demes.load(graph)
@@ -51,11 +55,12 @@ def from_demes(
     if len(graph.demes) != 1:
         raise NotImplementedError("only single-deme models are supported so far")
     epochs = graph.demes[0].epochs
-    first = epochs[0]
-    if not math.isinf(first.start_time):
+    if not math.isinf(epochs[0].start_time):
         raise ValueError("the deme must start at time infinity")
+    if epochs[-1].end_time != 0:
+        raise ValueError("the deme must have end time of zero")
     if Ne is None:
-        Ne = first.start_size
+        Ne = epochs[0].start_size
 
     # per-generation rates to the scaled parameters used by numerics
     params = dict(
@@ -66,7 +71,7 @@ def from_demes(
     )
     # the oldest epoch extends back to infinity, so start at its equilibrium
     stats = numerics.steady_state(
-        order, nu=first.start_size / Ne, closure=closure, degree=degree, **params
+        order, nu=epochs[0].start_size / Ne, closure=closure, degree=degree, **params
     )
     # then step forward through the later epochs. demes times count back
     # from the present in generations, and numerics uses 2Ne generations.

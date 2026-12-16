@@ -25,7 +25,7 @@ from scipy import sparse
 from scipy.sparse.linalg import spsolve
 
 from . import diffusion
-from .basis import Basis, check_closure, resolve_closure
+from .basis import Basis, check_closure, check_order, resolve_closure
 from .multibasis import MultiBasis
 from .numerics import _check, evolve, resolve_method
 from .polynomial import apply
@@ -191,6 +191,7 @@ def steady_state(order, npops=2, nu=1.0, gamma=0.0, rho=0.0, theta=0.001,
         that does not suit gamma raises a ClosureWarning (see basis.py).
     """
     basis = _as_multibasis(order, npops, closure, degree, gamma)
+    check_order(basis, gamma, nu)
     A, b = generator(basis, nu, gamma, rho, theta, theta_left, m)
     return MultiStats(spsolve(A, -b), basis)
 
@@ -209,6 +210,7 @@ def integrate(stats, T, nu=1.0, gamma=0.0, rho=0.0, theta=0.001, theta_left=None
     nus = tuple(_per_pop(nu, basis.npops, "nu"))
     method = resolve_method(method, T, varying=any(callable(x) for x in nus))
     check_closure(basis.closure, gamma)
+    check_order(basis, gamma, nus, T)
 
     def build(sizes):
         return generator(basis, sizes, gamma, rho, theta, theta_left, m)

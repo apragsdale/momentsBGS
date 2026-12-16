@@ -11,9 +11,9 @@ Families (i, j, k, l index populations), following moments.LD and moments++:
 
     DD    D_i D_j P^m                              |m| <= order
     Dr    D_i (1 - 2q_k) P^m                       |m| <= order + 2
+    pi2   H_p^ij x H_q^kl x P^m / 4
     Hl    left-locus heterozygosity H_p^ij x P^m (see below)
     Hr    H_q^kl = q_k (1 - q_l) + q_l (1 - q_k), no factor
-    pi2   H_p^ij x H_q^kl x P^m / 4
 
 As in moments.LD, heterozygosities are 2p(1 - p) (theta at neutral
 equilibrium) and pi2 = E[p(1 - p) q(1 - q)] has no factor of 4, hence the

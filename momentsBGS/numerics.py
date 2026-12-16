@@ -4,11 +4,12 @@ Steady state and integration of the two-locus moment system.
 Parameters are scaled by a reference size Ne, and time is in units of 2Ne
 generations (the moments.LD conventions):
 
-    nu    = N / Ne       relative population size
-    gamma = 2 Ne s       scaled selection at the left locus (< 0 deleterious)
-    rho   = 4 Ne r       scaled recombination between the two loci
-    theta = 4 Ne u       scaled mutation rate at the right (neutral) locus
-    theta_left           scaled mutation rate at the left locus (default theta)
+    nu    = N / Ne      relative population size
+    gamma = 2 Ne s      scaled selection at the left locus (< 0 deleterious)
+    rho   = 4 Ne r      scaled recombination between the two loci
+    theta = 4 Ne u      scaled mutation rate at the right (neutral) locus
+    theta_left          scaled mutation rate at the left locus (defaults to
+                            theta)
 
 The moments y evolve as dy/dt = A y + b. A is a sparse matrix built from the
 operators in operators.py, and b is the inflow of new mutations.
@@ -16,8 +17,7 @@ operators in operators.py, and b is the inflow of new mutations.
 * Steady state: solve A y* = -b.
 * Constant population size: the system has constant coefficients, so it is
   solved exactly with a matrix exponential (see _exact).
-* Size changing continuously: Crank-Nicolson with adaptive time steps,
-  following moments' SFS integration.
+* Continuous size changes: we use Crank-Nicolson with adaptive time steps.
 """
 
 import functools
@@ -27,7 +27,7 @@ from scipy import linalg, sparse
 from scipy.sparse.linalg import expm_multiply, factorized, spsolve
 
 from . import operators
-from .basis import Basis, check_closure, resolve_closure
+from .basis import Basis, check_closure, check_order, resolve_closure
 from .stats import Stats
 
 METHODS = ("auto", "exact", "adaptive", "cn")
@@ -42,8 +42,9 @@ METHODS = ("auto", "exact", "adaptive", "cn")
 def _unit_operators(basis_key):
     """
     Drift, selection and recombination at unit rate, cached per basis.
-    Adaptive integration rebuilds A at every step, so this caching matters.
-    Only the scalar rates (1/nu, gamma, rho) change between steps.
+    Adaptive integration rebuilds A at every step, so caching avoids having to
+    recompute these operators.  Scalar values (1/nu, gamma, rho) change between
+    steps, which multiply the cached unit operators.
     """
     basis = Basis(*basis_key)
     return operators.drift(basis), operators.selection(basis), operators.recombination(basis)
@@ -104,6 +105,7 @@ def steady_state(
     :param degree: Degree of the extrapolating polynomial.
     """
     basis = _as_basis(order, closure, degree, gamma)
+    check_order(basis, gamma, nu)
     A, b = generator(basis, nu, gamma, rho, theta, theta_left)
     return Stats(spsolve(A, -b), basis)
 
@@ -132,9 +134,9 @@ def integrate(
         time elapsed since the start of this call.
     :param method:
         "auto": "exact" if nu is a number, otherwise "adaptive".
-        "exact": matrix exponential, for constant nu only. It uses dense
-        matrices for small systems (the few hundred moments the
-        extrapolation closure allows) and expm_multiply for large ones.
+        "exact": matrix exponential, for constant nu only. It is computed
+        densely or with expm_multiply, whichever is expected to be faster
+        (_use_expm_multiply).
         "adaptive": Crank-Nicolson with adaptive steps.
         "cn": Crank-Nicolson with a fixed step dt, for large systems.
     :param rtol: Relative tolerance for each adaptive step (error per step,
@@ -147,6 +149,7 @@ def integrate(
     method = resolve_method(method, T, varying=callable(nu))
     basis = stats.basis
     check_closure(basis.closure, gamma)
+    check_order(basis, gamma, nu, T)
 
     def build(nus):
         return generator(basis, nus[0], gamma, rho, theta, theta_left)
@@ -196,8 +199,37 @@ def evolve(y, build, T, nus, method, rtol, dt_fac, dt, blocks):
 # Exact solution for constant parameters
 # ---------------------------------------------------------------------------
 
-# above this many moments, use expm_multiply on sparse matrices
-DENSE_LIMIT = 1500
+# Threshold on the cost ratio in _use_expm_multiply, fitted by timing both
+# methods on 180 one- and two-population systems (orders 4-550, nu 0.2-5,
+# T 0.001-2): it came within 1% of always picking the faster method. The
+# optimum is flat (0.003-0.01 stays within 20%), and it depends somewhat on
+# the machine's BLAS.
+EXPM_COST_THRESHOLD = 0.0089
+
+
+def _use_expm_multiply(B, T):
+    """
+    Choose how to compute exp(B T) z: True for scipy's expm_multiply on the
+    sparse matrix, False for a dense expm. Both are accurate to ~1e-10; the
+    choice is only about speed, from a rough cost model of each:
+
+    * dense expm (scaling and squaring) does about 6 + s products of dense
+      n x n matrices, with s = log2(T ||B||_1 / 5.4) squarings: cost ~ n^3
+      (6 + s), whatever the sparsity;
+    * expm_multiply does about T ||B||_1 sparse matrix-vector products:
+      cost ~ nnz T ||B||_1, which grows with the epoch length and with the
+      fastest rates in B (drift at high order, small nu).
+
+    So expm_multiply wins for short epochs and sparse matrices (two
+    populations at the usual orders), and dense expm for long epochs of
+    high-order systems, where ||B|| is large.
+    """
+    n = B.shape[0]
+    a = T * sparse.linalg.norm(B, 1)  # T ||B||_1
+    squarings = max(0, np.ceil(np.log2(a / 5.4))) if a > 0 else 0
+    cost_sparse = B.nnz * max(a, 1.0)
+    cost_dense = n**3 * (6 + squarings)
+    return cost_sparse / cost_dense < EXPM_COST_THRESHOLD
 
 
 def _exact(y, build, T, nus):
@@ -209,17 +241,16 @@ def _exact(y, build, T, nus):
 
     gives y(T) without solving for an equilibrium, so it also works when A
     is singular (two populations without migration have no equilibrium).
-    There is no time step, and for dense matrices the cost does not depend
-    on T. Large systems use scipy's expm_multiply, whose cost grows with
-    T * ||A||.
+    There is no time step. The exponential is computed densely or with
+    expm_multiply, whichever is expected to be faster (_use_expm_multiply).
     """
     A, b = build(nus)
     n = A.shape[0]
-    B = sparse.bmat([[A, sparse.csc_matrix(b.reshape(-1, 1))], [None, sparse.csc_matrix((1, 1))]])
+    B = sparse.bmat([[A, sparse.csc_matrix(b.reshape(-1, 1))], [None, sparse.csc_matrix((1, 1))]]).tocsc()
     z = np.append(y, 1.0)
-    if n <= DENSE_LIMIT:
-        return (linalg.expm(B.toarray() * T) @ z)[:n]
-    return expm_multiply(B.tocsc() * T, z)[:n]
+    if _use_expm_multiply(B, T):
+        return expm_multiply(B * T, z)[:n]
+    return (linalg.expm(B.toarray() * T) @ z)[:n]
 
 
 # ---------------------------------------------------------------------------

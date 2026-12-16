@@ -6,7 +6,7 @@ A Python reimplementation of the single-population model in moments++
 extended to two populations with migration (multipop).
 """
 
-from .basis import Basis, Moment, ClosureWarning, choose_closure
+from .basis import Basis, Moment, ClosureWarning, OrderWarning, choose_closure
 from .stats import Stats
 from .numerics import generator, steady_state, integrate
 from .demography import from_demes

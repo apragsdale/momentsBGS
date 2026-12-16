@@ -1,22 +1,26 @@
 """
-The basis of two-locus moments for a single population.
+The basis of two-locus moments for a single population. The two-
+population basis is found in multibasis.py.
 
-The left locus (allele frequency p) is under selection and the right locus
-(allele frequency q) is neutral. Moments carry powers of P = (1 - 2p), the
-"factor" through which selection at the left locus enters every equation:
+The left locus (with allele frequency p) can be under selection and the right
+locus (with allele frequency q) is neutral. Moments carry powers of P = (1 -
+2p), the "factor" through which selection at the left locus enters every
+equation (see Ragsdale & Gravel, 2019, Plos Genetics, supplement):
 
     DD_k  = E[D^2 P^k]                  k = 0..order
     Dr_k  = E[D (1 - 2q) P^k]           k = 0..order + 2
+    pi2_k = E[p (1 - p) q (1 - q) P^k]  k = 0..order
     Hl_k  = E[2 p (1 - p) P^k]          k = 0..order
     Hr    = E[2 q (1 - q)]
-    pi2_k = E[p (1 - p) q (1 - q) P^k]  k = 0..order
 
-As in moments.LD, Hl and Hr are heterozygosities (2p(1 - p), equal to theta
-at neutral equilibrium) while pi2 has no factor of 4, so r^2 = DD / pi2.
-moments++ uses p(1 - p) for Hl and Hr: its values are half of these.
+As in moments.LD, Hl and Hr are heterozygosities (2p(1 - p), equal to theta at
+neutral equilibrium), and the two-locus statistics follow the convention of
+Hill and Robertson (1968).
 
-The constant moment (I = 1) of moments++ is not part of the state vector:
-mutation into it is carried as the inhomogeneous term of the ODE instead.
+We note that moments++ uses p(1 - p) for Hl and Hr: its values are half of
+these, and are what we would call "ordered-sampling" statistics. The constant
+moment (I = 1) of moments++ is not part of the state vector: mutation enters
+via the inhomogeneous term of the ODE instead.
 
 Moment closure: an equation can refer to a factor power above the largest
 one kept for its statistic. Basis.expand writes such a moment as a linear
@@ -30,21 +34,17 @@ combination of kept moments:
   parity (even or odd) as the target only (k, k - 2, k - 4, ...). Under
   positive selection alleles spend as long near p = 1 (P = -1) as near
   p = 0, which gives the moments a (-1)^k component: even and odd powers
-  each vary smoothly in k, but together they alternate, and plain
-  extrapolation fails. Even-odd extrapolation needs an order of about
+  each vary smoothly in k, but together they alternate, and extrapolation
+  using all k fails. Even-odd extrapolation needs an order of about
   1.5 x gamma * nu (1.2 x for large gamma; check by raising the order).
-* "truncate": use the largest kept power (P^(k+1) ~ P^k), as in moments++.
-  It works for either sign of selection, but needs an order of about
-  2 x |gamma| * nu.
+* "truncate": use the largest kept power (P^(k+1) ~ P^k). This is the
+  approach taken in moments++. It can be used with either positive or
+  negative selection, but needs an order of about 2 x |gamma| * nu and
+  is generally less accurate than other approaches.
 
-Choosing: extrapolation is right for gamma <= 0 and even-odd for gamma > 0.
-Each fails for the other sign: even-odd leaves an alternating mode that strong
-purifying selection makes unstable, and plain extrapolation cannot represent
-the real alternating component under positive selection. With closure=None
-(the default of steady_state, generator and from_demes) the closure is
-chosen from the sign of gamma (choose_closure), and an explicit closure that
-does not match the sign raises a ClosureWarning (check_closure). See
-notes/positive_selection.md for the measurements.
+With closure=None (the default of steady_state, generator and from_demes) the
+closure is chosen from the sign of gamma (choose_closure), and an explicit
+closure that does not match the sign raises a ClosureWarning (check_closure).
 """
 
 import warnings
@@ -52,7 +52,7 @@ from typing import NamedTuple
 
 import numpy as np
 
-FAMILIES = ("DD", "Dr", "Hl", "Hr", "pi2")
+FAMILIES = ("DD", "Dr", "pi2", "Hl", "Hr")
 CLOSURES = ("extrapolate", "even-odd", "truncate")
 
 
@@ -90,8 +90,8 @@ def check_closure(closure, gamma, stacklevel=2):
         return
     if any(g > 0 for g in gs) and any(g < 0 for g in gs):
         warnings.warn(
-            f"selection of both signs (gamma = {gamma}): no closure suits both. "
-            f"Using closure='{closure}'; check convergence by increasing the order.",
+            f"selection of both signs (gamma = {gamma}): closure may be unstable. "
+            f"Using closure='{closure}'; check convergence with larger order.",
             ClosureWarning,
             stacklevel=stacklevel + 1,
         )
@@ -99,8 +99,8 @@ def check_closure(closure, gamma, stacklevel=2):
     wanted = choose_closure(gamma)
     if closure != wanted:
         why = (
-            "under positive selection the moments alternate in k, which plain "
-            "extrapolation cannot follow"
+            "under positive selection the moments alternate in k, which breaks "
+            "extrapolation-based closure using all moments"
             if wanted == "even-odd"
             else "under purifying selection even-odd extrapolation leaves an "
             "alternating mode that can make the system unstable"
@@ -120,6 +120,73 @@ def resolve_closure(closure, gamma, stacklevel=2):
         return choose_closure(gamma)
     check_closure(closure, gamma, stacklevel + 1)
     return closure
+
+
+class OrderWarning(UserWarning):
+    """The order may be too small for the strength of selection."""
+
+
+def effective_gammas(gamma, nu, T=0.0, npops=1):
+    """
+    The effective strength of selection, gamma * nu = 2 N s, in each
+    population. gamma and nu may be one value or one per population, and
+    each nu may be a function of time: then its largest value over [0, T]
+    (sampled at 21 points) is used, since selection relative to drift is
+    strongest when the population is largest.
+    """
+    gammas = _gammas(gamma)
+    nus = list(nu) if np.ndim(nu) else [nu]  # np.ndim of a function is 0
+    gammas = gammas * npops if len(gammas) == 1 else gammas
+    nus = nus * npops if len(nus) == 1 else nus
+    out = []
+    for g, n in zip(gammas, nus):
+        largest = max(n(t) for t in np.linspace(0, T, 21)) if callable(n) else n
+        out.append(g * largest)
+    return out
+
+
+def required_order(closure, gamma_nu, npops=1):
+    """
+    A rough minimum order for a closure, given the effective selection
+    gamma * nu of each population. From the convergence measurements in
+    notes/positive_selection.md and the stress tests (single-population
+    steady states, accuracy ~1e-3, plus a margin):
+
+    * "even-odd" (gamma > 0): about gamma * nu, more for two populations;
+    * "truncate": about 1.2 |gamma * nu| for either sign;
+    * "extrapolate" (gamma <= 0): almost independent of gamma, since strong
+      purifying selection makes extrapolation easier, not harder. Only a
+      flat floor applies.
+
+    Without selection the order does not matter, and this returns 0.
+    """
+    if not any(gamma_nu):
+        return 0
+    if closure == "truncate":
+        return 1.2 * max(abs(g) for g in gamma_nu) + 10
+    if closure == "even-odd":
+        factor = 1.5 if npops == 2 else 1.0
+        return factor * max(0.0, max(gamma_nu)) + 10
+    return 10
+
+
+def check_order(basis, gamma, nu, T=0.0, stacklevel=2):
+    """
+    Warn (OrderWarning) if the basis order is below required_order for the
+    effective selection gamma * nu. The thresholds are rules of thumb: the
+    check is a prompt to compare against a larger order, not a guarantee.
+    """
+    npops = getattr(basis, "npops", 1)
+    gamma_nu = effective_gammas(gamma, nu, T, npops)
+    if basis.order < required_order(basis.closure, gamma_nu, npops):
+        strongest = max(gamma_nu, key=abs)
+        warnings.warn(
+            f"order {basis.order} is small compared to the effective strength "
+            f"of selection (gamma * nu = {strongest:g}). Check the solution "
+            "against larger orders.",
+            OrderWarning,
+            stacklevel=stacklevel + 1,
+        )
 
 
 def closure_nodes(kmax, k, closure, degree):
@@ -208,8 +275,16 @@ class Basis:
         return [self.name(key) for key in self.keys]
 
     def index(self, key):
-        """Position of a kept moment, given its key or its name ("Hl_3")."""
-        if not isinstance(key, str):
+        """
+        Position of a kept moment, given its key, ("Hl", 3), or its name,
+        "Hl_3". A bare family name is the moment with no factor ("DD" is
+        DD_0), and "Dz" is Dr_1 = E[D (1 - 2p)(1 - 2q)], moments.LD's Dz.
+        """
+        if key == "Dz":
+            key = Moment("Dr", 1)
+        elif key in FAMILIES:
+            key = Moment(key, 0)
+        elif not isinstance(key, str):
             key = Moment(*key)
         if key not in self._index:
             raise KeyError(f"{key} is not kept at order {self.order}")
