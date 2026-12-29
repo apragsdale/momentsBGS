@@ -267,7 +267,7 @@ class MultiBasis:
     # Decomposition: polynomial -> combination of moments (any order)
     # ------------------------------------------------------------------
 
-    def decompose(self, f: Poly, tolerance=1e-9):
+    def decompose(self, f: Poly, tolerance=1e-14):
         """
         Write E[f] as {key: coefficient} over moments of any factor degree.
         Raises ValueError if f is outside the span of the families (for
@@ -278,7 +278,7 @@ class MultiBasis:
         out = {}
 
         def put(key, c):
-            if abs(c) > tolerance:
+            if c != 0:
                 out[key] = out.get(key, 0.0) + c
 
         # split f by its (Q, D) part; the rest is a polynomial in P
@@ -341,15 +341,11 @@ class MultiBasis:
         has degree <= 1 and must be a multiple of dl = (P_0 - P_1)/2.
         """
         n = self.npops
-        g = {m: c for m, c in ps.items() if abs(c) > tolerance}
+        g = dict(ps)
         out = []
 
         def lower(m, c):
-            v = g.get(m, 0.0) + c
-            if abs(v) > tolerance:
-                g[m] = v
-            else:
-                g.pop(m, None)
+            g[m] = g.get(m, 0.0) + c
 
         top = max((sum(m) for m in g), default=-1)
         for d in range(top, 1, -1):

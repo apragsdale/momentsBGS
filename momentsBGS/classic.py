@@ -52,6 +52,17 @@ The equations
 
         -log(B_ij) = R0_ij / H_ij.
 
+Pulses of migration
+    If a fraction f of population d is replaced by migrants from population s,
+    a lineage in d was in s before the pulse with probability P_ds = f, and in
+    d with P_dd = 1 - f. For every other population P_ii = 1. Then
+
+        q  -> q' = P q
+        H  -> P H P^T,  and the same for R2 and R0
+        R1 -> P R1 P^T - E,  E_ij = sum_l P_il (q_l - q'_i) (H P^T)_lj
+
+    E is the migration term of dR1/dt for an instantaneous event.
+
 Changing the rates over time
     All rates may differ between epochs, as long as selection stays strong.
     After a change in s or u, q moves to its new balance over about 1 / |s|
@@ -68,7 +79,7 @@ import numpy as np
 from scipy import sparse
 from scipy.sparse.linalg import spsolve
 
-from .multipop import _migration_matrix, _per_pop
+from .multipop import _check_pulse, _migration_matrix, _per_pop
 from .numerics import _check, evolve, resolve_method
 
 # warn below this effective strength of selection, |gamma| nu = 2 N |s|
@@ -295,3 +306,27 @@ def split(stats, pop=0):
     matrices = [H, *(W[l] for l in parent), R2, R1, R0]
     y = [matrix[np.ix_(parent, parent)].ravel() for matrix in matrices]
     return ClassicStats(np.concatenate(y + [stats.q[parent]]), n + 1)
+
+
+def pulse(stats, source, dest, f):
+    """
+    Instantaneous migration: a fraction f of population `dest` is replaced by
+    migrants from population `source`. See the equations at the top of this
+    file.
+    """
+    n = stats.npops
+    _check_pulse(n, source, dest, f)
+    # P[i, l]: probability that a lineage in i after the pulse was in l before
+    P = np.eye(n)
+    P[dest, dest] = 1 - f
+    P[dest, source] = f
+
+    H, *_, R2, R1, R0 = stats.matrices
+    q = stats.q
+    H_new = P @ H @ P.T
+    q_new = P @ q
+    W_new = [q_l * H_new for q_l in q_new]
+    # sum over l of P_il (q_l - q_new_i) (H P^T)_lj
+    from_q = P @ np.diag(q) @ H @ P.T - np.diag(q_new) @ H_new
+    matrices = [H_new, *W_new, P @ R2 @ P.T, P @ R1 @ P.T - from_q, P @ R0 @ P.T]
+    return ClassicStats(np.concatenate([matrix.ravel() for matrix in matrices] + [q_new]), n)

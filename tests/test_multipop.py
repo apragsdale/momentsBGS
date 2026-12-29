@@ -302,3 +302,63 @@ def test_adaptive_matches_exact_two_populations():
                                   rtol=1e-6, **params)
     # per-step control: the final error is up to ~20x rtol (see numerics)
     assert np.allclose(adaptive.y, exact.y, rtol=5e-5, atol=1e-16)
+
+
+# ---------------------------------------------------------------------------
+# Pulse migration
+# ---------------------------------------------------------------------------
+
+
+def two_populations(order, gamma):
+    """Moments after a split 0.2 ago, with different sizes."""
+    y = multipop.split(mb.steady_state(order, gamma=gamma, rho=RHO, theta=THETA))
+    return multipop.integrate(y, 0.2, nu=[2.0, 0.5], gamma=gamma, rho=RHO, theta=THETA)
+
+
+@pytest.mark.parametrize("source, dest, f", [(0, 1, 0.1), (1, 0, 0.6), (0, 1, 1)])
+def test_neutral_pulse_matches_moments_LD(source, dest, f):
+    moments = pytest.importorskip("moments")
+    y = two_populations(4, 0.0)
+    names, h_names = moments.LD.Util.moment_names(2)
+
+    def to_LD(stats):
+        v = stats.basis.vars
+        values = [np.array([stats.expectation(_ld_polynomial(v, n)) for n in group])
+                  for group in (names, h_names)]
+        return moments.LD.LDstats(values, num_pops=2)
+
+    ours = to_LD(multipop.pulse(y, source, dest, f))
+    expected = to_LD(y).pulse_migrate(source, dest, f)
+    assert np.allclose(ours[0], expected[0], rtol=1e-12, atol=0)
+    assert np.allclose(ours[1], expected[1], rtol=1e-12, atol=0)
+
+
+@pytest.mark.parametrize("gamma, order", [(-50.0, 10), (5.0, 20)])
+@pytest.mark.parametrize("source, dest", [(0, 1), (1, 0)])
+def test_pulse_is_the_limit_of_brief_migration(gamma, order, source, dest):
+    """Migration at rate -log(1 - f) / T for a very short time T."""
+    f, T = 0.3, 1e-7
+    y = two_populations(order, gamma)
+    m = np.zeros((2, 2))
+    m[dest, source] = -np.log(1 - f) / T
+    brief = multipop.integrate(y, T, nu=[2.0, 0.5], gamma=gamma, rho=RHO, theta=THETA, m=m)
+    pulse = multipop.pulse(y, source, dest, f)
+    for block in y.basis.blocks():
+        scale = abs(brief.y[block]).max()
+        assert np.allclose(pulse.y[block], brief.y[block], rtol=0, atol=1e-4 * scale)
+
+
+def test_pulse_limits():
+    """f = 0 changes nothing; f = 1 makes the populations identical."""
+    y = two_populations(6, -10.0)
+    assert np.allclose(multipop.pulse(y, 0, 1, 0).y, y.y, rtol=1e-12, atol=0)
+    z = multipop.pulse(y, 0, 1, 1)
+    source = multipop.marginal(y, 0)
+    assert np.allclose(z.y, multipop.split(source).y, rtol=1e-9, atol=1e-18)
+
+
+def test_pulse_errors():
+    y = two_populations(4, 0.0)
+    for source, dest, f in [(0, 0, 0.1), (0, 2, 0.1), (-1, 0, 0.1), (0, 1, 1.1), (0, 1, -0.1)]:
+        with pytest.raises(ValueError):
+            multipop.pulse(y, source, dest, f)

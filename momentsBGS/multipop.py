@@ -28,7 +28,7 @@ from . import diffusion
 from .basis import Basis, check_closure, check_order, resolve_closure
 from .multibasis import MultiBasis
 from .numerics import _check, evolve, resolve_method
-from .polynomial import apply
+from .polynomial import Poly, apply
 from .stats import Stats
 
 
@@ -243,6 +243,67 @@ def split(stats):
         for key in two
     ]
     return MultiStats(y, two)
+
+
+def pulse(stats, source, dest, f):
+    """
+    Instantaneous migration: a fraction f of population `dest` is replaced by
+    migrants from population `source`.
+
+    With s = source and d = dest, the allele frequencies and LD in d become
+
+        p_d -> (1 - f) p_d + f p_s,  and the same for q_d
+        D_d -> (1 - f) D_d + f D_s + f (1 - f) (p_s - p_d) (q_s - q_d)
+
+    Each moment after the pulse is the expectation of its polynomial with
+    these substituted. This is exact, except that the Dr moments of highest
+    order need pi2 moments one order above those kept, which the closure
+    supplies.
+
+    :param stats: MultiStats for two populations.
+    :param source: Index of the population the migrants come from.
+    :param dest: Index of the population that receives them.
+    :param f: Fraction of dest replaced, between 0 and 1.
+    """
+    _check_pulse(stats.npops, source, dest, f)
+    b = stats.basis
+    v = b.vars
+
+    # the variables of dest after the pulse, in terms of those before it
+    P, Q, D = v.P, v.Q, v.D
+    after = {
+        v.p(dest): (1 - f) * P[dest] + f * P[source],
+        v.q(dest): (1 - f) * Q[dest] + f * Q[source],
+        v.d(dest): (1 - f) * D[dest] + f * D[source]
+        # p_s - p_d = -(P_s - P_d) / 2, and the same for q
+        + f * (1 - f) / 4 * (P[source] - P[dest]) * (Q[source] - Q[dest]),
+    }
+
+    @functools.lru_cache(maxsize=None)
+    def power(i, k):
+        return power(i, k - 1) * after[i] if k else v.one()
+
+    def substitute(polynomial):
+        out = Poly(v.nvars)
+        for exponents, c in polynomial.items():
+            unchanged = tuple(0 if i in after else k for i, k in enumerate(exponents))
+            term = Poly(v.nvars, {unchanged: c})
+            for i in after:
+                if exponents[i]:
+                    term = term * power(i, exponents[i])
+            out.iadd(term)
+        return out
+
+    y = [stats.expectation(substitute(b.polynomial(key))) for key in b]
+    return MultiStats(y, b)
+
+
+def _check_pulse(npops, source, dest, f):
+    pops = range(npops)
+    if source not in pops or dest not in pops or source == dest:
+        raise ValueError(f"source and dest must be two different populations of the {npops}")
+    if not 0 <= f <= 1:
+        raise ValueError("f must be between 0 and 1")
 
 
 def marginal(stats, pop):

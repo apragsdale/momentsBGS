@@ -19,9 +19,6 @@ where derivative is a tuple of the variables differentiated: () for none,
 from collections import defaultdict
 from math import prod
 
-# coefficients smaller than this (relative to 1) are treated as zero
-TOLERANCE = 1e-12
-
 
 class Poly(dict):
     """A polynomial: {exponent tuple: coefficient}."""
@@ -50,7 +47,7 @@ class Poly(dict):
         """self += scale * other, dropping terms that cancel."""
         for e, c in other.items():
             v = self.get(e, 0.0) + scale * c
-            if abs(v) > TOLERANCE:
+            if v != 0:
                 self[e] = v
             else:
                 self.pop(e, None)
@@ -77,7 +74,7 @@ class Poly(dict):
         for e1, c1 in self.items():
             for e2, c2 in other.items():
                 out[tuple(a + b for a, b in zip(e1, e2))] += c1 * c2
-        return Poly(self.nvars, {e: c for e, c in out.items() if abs(c) > TOLERANCE})
+        return Poly(self.nvars, {e: c for e, c in out.items() if c != 0})
 
     __rmul__ = __mul__
 

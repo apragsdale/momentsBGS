@@ -210,6 +210,60 @@ def test_order_of_populations_does_not_matter():
 
 
 # ---------------------------------------------------------------------------
+# Pulse migration
+# ---------------------------------------------------------------------------
+
+
+@pytest.mark.parametrize("gamma", [-200, [-100, -400], [-400, -100]])
+@pytest.mark.parametrize("source, dest, f", [(0, 1, 0.1), (1, 0, 0.5)])
+def test_pulse_matches_moments(gamma, source, dest, f):
+    """Split, integrate, pulse, integrate."""
+    rates = dict(rho=1, theta=THETA)
+    epoch = dict(nu=[1, 0.5], **rates)
+
+    y = classic.split(classic.steady_state(gamma=-200, **rates))
+    y = classic.integrate(y, 0.3, gamma=gamma, **epoch)
+    y = classic.integrate(classic.pulse(y, source, dest, f), 0.05, gamma=gamma, **epoch)
+    H = []
+    for select in (1, 0):
+        g = np.multiply(gamma, select)
+        z = multipop.split(mb.steady_state(10, gamma=-200 * select, **rates))
+        z = multipop.integrate(z, 0.3, gamma=g, **epoch)
+        H.append(multipop.integrate(multipop.pulse(z, source, dest, f), 0.05, gamma=g, **epoch))
+
+    for name in y.log_B:
+        assert y.Hr_neutral[name] == pytest.approx(H[1][name], rel=1e-9)
+        assert y.log_B[name] == pytest.approx(np.log(H[0][name] / H[1][name]), rel=0.02)
+
+
+@pytest.mark.parametrize("source, dest", [(0, 2), (2, 1)])
+def test_pulse_is_the_limit_of_brief_migration(source, dest):
+    """Three populations; migration at rate -log(1 - f) / T for a very short time T."""
+    f, T = 0.3, 1e-9
+    nu, gamma = [1, 0.4, 2], [-150, -60, -300]
+    y = classic.split(classic.split(classic.steady_state(gamma=-200)))
+    y = classic.integrate(y, 0.2, nu, gamma=gamma, m=[[0, 1, 0.3], [2, 0, 0], [0, 0.7, 0]])
+    m = np.zeros((3, 3))
+    m[dest, source] = -np.log(1 - f) / T
+    brief = classic.integrate(y, T, nu, gamma=gamma, m=m)
+    pulse = classic.pulse(y, source, dest, f)
+    assert np.allclose(pulse.q, brief.q, rtol=1e-6, atol=0)
+    for a, b in zip(pulse.matrices, brief.matrices):
+        assert np.allclose(a, b, rtol=0, atol=1e-6 * abs(b).max())
+
+
+def test_pulse_limits():
+    """f = 0 changes nothing; f = 1 makes the populations identical."""
+    y = classic.split(classic.steady_state(gamma=-200))
+    y = classic.integrate(y, 0.2, [1, 0.5], gamma=[-100, -300])
+    assert np.allclose(classic.pulse(y, 0, 1, 0).y, y.y, rtol=1e-12, atol=0)
+    z = classic.pulse(y, 0, 1, 1)
+    for name in z.log_B:
+        assert z[name] == pytest.approx(y["Hr_0_0"])
+        assert z.log_B[name] == pytest.approx(y.log_B["Hr_0_0"])
+
+
+# ---------------------------------------------------------------------------
 # Errors and warnings
 # ---------------------------------------------------------------------------
 
@@ -226,6 +280,10 @@ def test_errors():
         classic.steady_state(2, gamma=-100)
     with pytest.raises(ValueError, match="pop must be"):
         classic.split(y, 1)
+    with pytest.raises(ValueError, match="source and dest"):
+        classic.pulse(y, 0, 1, 0.1)
+    with pytest.raises(ValueError, match="between 0 and 1"):
+        classic.pulse(classic.split(y), 0, 1, 1.5)
 
 
 def test_warns_if_selection_is_weak():
