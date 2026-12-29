@@ -1,14 +1,23 @@
 # momentsBGS
 
 Two-locus moment equations with selection at one locus, for predicting
-linked-selection effects (diversity and LD) under arbitrary single-population
-size histories.
+linked-selection effects (diversity and LD) in one or two populations, with
+size changes, splits and migration. For strong purifying selection, diversity
+can be computed in any number of populations.
 
-This is a Python reimplementation of the single-population model in
+It began as a Python reimplementation of the single-population model in
 [`moments++`](https://github.com/gvbarroso/momentspp) (Barroso & Ragsdale,
 [2026](https://academic.oup.com/genetics/article-abstract/233/2/iyag081/8539911)).
 It uses the continuous-time, sparse-matrix approach and the parameter scalings
 of [`moments.LD`](https://github.com/MomentsLD/moments).
+
+## A note on the code and documentation
+
+This is all clearly done in a semi-automated fashion. I (APR) used Claude-Code
+(mostly Opus 5.x) to convert and extend the methods. While I made high-level
+decisions, coding under the hood was left mostly to the machine. The README
+(currently) is also difficult to follow due to Claude's terrible writing
+style -- this will be fixed once things are more settled and tested.
 
 ## Install
 
@@ -115,6 +124,14 @@ y = mb.from_demes("model.yaml", order=30, s=-1e-3, r=1e-8, u=1.25e-8)
   * The step may shrink to 2⁻³⁰ of its maximum. If it reaches that minimum
     without meeting the tolerance, `integrate` raises an error rather than
     accepting the step.
+  * Take care when measuring background selection this way. A single
+    selected site lowers diversity only very slightly, and the integration
+    error can be larger than that. In one example, a population that grew
+    fivefold with `theta_left=0.001`, the estimate of −log(B) was 5% too low
+    at γ = −100 and less than half the true value at γ = −1000. The fix is to
+    run with `theta_left=1`, which makes the effect large enough to measure,
+    and then multiply log(B) by your actual `theta_left`. This works because
+    log(B) is almost exactly proportional to `theta_left`.
 
 `from_demes` uses the exact solution for constant-size epochs and adaptive
 steps for exponential or linear ones.
@@ -154,6 +171,14 @@ y.expectation(v.D[0] * v.D[1])              # any polynomial in P, Q, D
 For one population, `multipop.steady_state(order, npops=1, ...)` gives the
 same moments as `mb.steady_state`, with these available, but is slower to
 build.
+
+**Avoid `multipop.steady_state` with migration and strong purifying selection.**
+Unless the order is larger than about |γ|, its results can be badly wrong, and
+raising the order can make them worse before they improve. Nothing warns you
+when this happens. Instead, start from a single population, `split` it, and
+`integrate` with migration for long enough to reach equilibrium, as this is
+accurate even at low order. For example, with γ = −100, a split followed by
+`T=200` gives the correct equilibrium at order 20.
 
 The basis follows `moments.LD` and `moments++`. Populations are 0 and 1, and
 the factor is P^m = P_0^a P_1^b with P_i = 1 - 2p_i. Heterozygosities are
@@ -198,6 +223,46 @@ single-population model. At order 20 the system has 2,896 moments, its operators
 are built in about 1 s, and an exact epoch of length 0.2 takes about 0.1 s
 (`expm_multiply`).
 
+## Strong selection: classic BGS
+
+`momentsBGS.classic` computes diversity in the strong-selection limit, for any
+number of populations. It follows Nordborg (1997), tracing lineages back in
+time as they move between the wild-type and deleterious backgrounds, and
+ignores drift of the deleterious allele. There is no moment closure, and so no
+order to choose.
+
+```python
+from momentsBGS import classic
+
+y = classic.steady_state(gamma=-200, rho=1.0, theta=0.001)
+y = classic.split(y)                        # the new population is numbered last
+y = classic.integrate(
+    y, 0.2,
+    nu=[1.0, 0.5],                          # per population; numbers or nu(t)
+    gamma=[-100, -300],                     # one value, or one per population
+    rho=1.0, theta=0.001,
+    m=[[0, 2.0], [1.0, 0]],                 # as in multipop
+)
+y["Hr_0_1"]                                 # diversity with BGS
+y.Hr_neutral["Hr_0_1"]                      # and without
+y.log_B["Hr_0_1"]                           # log of their ratio
+```
+
+`gamma` must be given in every call, and must be negative. As in `multipop`,
+the rates may differ between calls. The equations are at the top of
+`classic.py`.
+
+Which to use depends on |γ|ν = 2N|s|, at its smallest over the history:
+
+| \|γ\|ν | use |
+|---|---|
+| below about 100 | the moment equations, as drift of the deleterious allele matters (`classic` warns below 10) |
+| 100 to 10⁴ | either: they differ by about 1% at 100 and 0.1% at 1000. `classic` is simpler if ν changes continuously |
+| above 10⁴ | `classic`, as rounding error starts to matter in the moment equations |
+
+Use the moment equations for positive selection or for LD statistics, and
+`classic` for more than two populations.
+
 ## Verification
 
 * `tests/test_symbolic.py` derives the Itô generator of the two-locus
@@ -210,3 +275,6 @@ are built in about 1 s, and an exact epoch of length 0.2 takes about 0.1 s
 * `tests/test_numerics.py` matches `moments.LD` exactly under neutrality, for
   both the steady state and integration. It also checks fixed points,
   relaxation to a new equilibrium, order convergence and the `demes` interface.
+* `tests/test_classic.py` compares `classic` with the moment equations for one
+  and two populations, and with Nordborg's structured coalescent for up to
+  three.
