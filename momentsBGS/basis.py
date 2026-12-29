@@ -148,9 +148,8 @@ def effective_gammas(gamma, nu, T=0.0, npops=1):
 def required_order(closure, gamma_nu, npops=1):
     """
     A rough minimum order for a closure, given the effective selection
-    gamma * nu of each population. From the convergence measurements in
-    notes/positive_selection.md and the stress tests (single-population
-    steady states, accuracy ~1e-3, plus a margin):
+    gamma * nu of each population. From convergence measurements
+    (single-population steady states, accuracy ~1e-3, plus a margin):
 
     * "even-odd" (gamma > 0): about gamma * nu, more for two populations;
     * "truncate": about 1.2 |gamma * nu| for either sign;
